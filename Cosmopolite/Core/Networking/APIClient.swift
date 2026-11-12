@@ -1,10 +1,3 @@
-//
-//  APIClient.swift
-//  Cosmopolite
-//
-//  Created by Jakub Gardynik on 28/10/2026.
-//
-
 import Foundation
 import UIKit
 
@@ -304,5 +297,70 @@ final class APIClient {
         let user = try JSONDecoder().decode(CurrentUserResponse.self, from: data)
         
         return user
+    }
+    
+    
+    func completeOnboarding(
+        displayName: String,
+        countryOfOriginCode: String,
+        accessToken: String
+    ) async throws {
+
+        guard baseURL.scheme == "https" else {
+            throw APIError.insecureResponse
+        }
+
+        guard !accessToken.isEmpty else {
+            throw APIError.invalidResponse
+        }
+
+        let url = baseURL.appending(
+            path: "api/account/onboarding"
+        )
+
+        var request = URLRequest(url: url)
+
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 20
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+
+        request.setValue(
+            "application/json",
+            forHTTPHeaderField: "Content-Type"
+        )
+
+        request.setValue(
+            "application/json",
+            forHTTPHeaderField: "Accept"
+        )
+
+        request.setValue(
+            "Bearer \(accessToken)",
+            forHTTPHeaderField: "Authorization"
+        )
+
+        request.setValue(
+            "no-store",
+            forHTTPHeaderField: "Cache-Control"
+        )
+
+        let body = [
+            "displayName": displayName,
+            "countryOfOriginCode": countryOfOriginCode
+        ]
+
+        request.httpBody = try JSONEncoder().encode(body)
+
+        let (_, response) = try await session.data(
+            for: request
+        )
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+
+        guard httpResponse.statusCode == 200 else {
+            throw APIError.httpError(httpResponse.statusCode)
+        }
     }
 }
