@@ -1487,6 +1487,7 @@
       }
     },
     "Temp Home" : {
+      "extractionState" : "stale",
       "localizations" : {
         "es" : {
           "stringUnit" : {

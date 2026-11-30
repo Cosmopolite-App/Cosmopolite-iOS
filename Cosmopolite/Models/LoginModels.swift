@@ -23,3 +23,7 @@ struct AuthTokensResponse: Decodable, Sendable {
     let expiresIn: Int64
     let refreshToken: String
 }
+
+struct RefreshSessionRequest: Encodable, Sendable {
+    let refreshToken: String
+}

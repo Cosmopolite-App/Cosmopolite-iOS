@@ -13,6 +13,8 @@ enum AuthSessionManagerError: Error {
     case profileLoadAlreadyInProgress
     case noStoredSession
     case onboardingAlreadyInProgress
+    case refreshInProgress
+    case refreshRequiresNewLogin
 }
 
 @MainActor
@@ -26,6 +28,9 @@ final class AuthSessionManager: ObservableObject {
     @Published private(set) var storedEmail: String?
 
     @Published private(set) var currentUser: CurrentUserResponse?
+    
+    private var refreshTask: Task<String, Error>?
+    private var refreshRequiresNewLogin = false
 
     var isAuthenticated: Bool {
         currentUser != nil
@@ -42,6 +47,10 @@ final class AuthSessionManager: ObservableObject {
 
         guard !isLoggingIn else {
             throw AuthSessionManagerError.loginAlreadyInProgress
+        }
+        
+        guard refreshTask == nil else {
+            throw AuthSessionManagerError.refreshInProgress
         }
 
         isLoggingIn = true
@@ -65,42 +74,106 @@ final class AuthSessionManager: ObservableObject {
             email: normalizedEmail,
             tokens: tokens
         )
+        
+        refreshRequiresNewLogin = false
 
         hasStoredSession = true
         storedEmail = normalizedEmail
 
         try await loadCurrentUser()
     }
+    
+    func refreshSession() async throws -> String {
+        if let refreshTask {
+            return try await refreshTask.value
+        }
+        
+        guard !isLoggingIn else {
+            throw AuthSessionManagerError.loginAlreadyInProgress
+        }
+        
+        guard !refreshRequiresNewLogin else {
+            throw AuthSessionManagerError.refreshRequiresNewLogin
+        }
+        
+        guard let session = try AuthKeychain.load() else {
+            throw AuthSessionManagerError.noStoredSession
+        }
+        
+        let task = Task<String, Error> { @MainActor in
+            defer {
+                self.refreshTask = nil
+            }
+            
+            do {
+                let tokens = try await APIClient.shared.refreshSession(refreshToken: session.refreshToken)
+                
+                try AuthKeychain.save(email: session.email, tokens: tokens)
+                
+                self.hasStoredSession = true
+                self.storedEmail = session.email
+                self.refreshRequiresNewLogin = false
+                
+                return tokens.accessToken
+            } catch {
+                self.refreshRequiresNewLogin = true
+                throw error
+            }
+        }
+        
+        refreshTask = task
+        
+        return try await task.value
+    }
+    
+    func validAccessToken() async throws -> String {
+        if let refreshTask {
+            return try await refreshTask.value
+        }
+        
+        guard !refreshRequiresNewLogin else {
+            throw AuthSessionManagerError.refreshRequiresNewLogin
+        }
+        
+        guard let session = try AuthKeychain.load() else {
+            throw AuthSessionManagerError.noStoredSession
+        }
+        
+        if session.shouldRefreshAccessToken {
+            return try await refreshSession()
+        }
+        
+        return session.accessToken
+    }
 
     func loadCurrentUser() async throws {
-
         guard !isLoadingCurrentUser else {
             throw AuthSessionManagerError.profileLoadAlreadyInProgress
         }
-
+        
         guard let session = try AuthKeychain.load() else {
             currentUser = nil
             hasStoredSession = false
             storedEmail = nil
-
+            
             throw AuthSessionManagerError.noStoredSession
         }
-
+        
         isLoadingCurrentUser = true
-
+        
         defer {
             isLoadingCurrentUser = false
         }
-
+        
         do {
-            let user = try await APIClient.shared.getCurrentUser(
-                accessToken: session.accessToken
-            )
-
+            let accessToken = try await validAccessToken()
+            
+            let user = try await APIClient.shared.getCurrentUser(accessToken: accessToken)
+            
             currentUser = user
             hasStoredSession = true
             storedEmail = session.email
-
+            
         } catch {
             currentUser = nil
             throw error
@@ -122,75 +195,67 @@ final class AuthSessionManager: ObservableObject {
         displayName: String,
         countryCode: String
     ) async throws {
-
+        
         guard !isCompletingOnboarding else {
             throw AuthSessionManagerError.onboardingAlreadyInProgress
         }
-
-        guard currentUser != nil,
-              let session = try AuthKeychain.load() else {
+        
+        guard currentUser != nil else {
             throw AuthSessionManagerError.noStoredSession
         }
-
-        let normalizedName = displayName.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
-
+        
+        let normalizedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        
         let normalizedCountryCode = countryCode
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .uppercased()
-
+        
         isCompletingOnboarding = true
-
+        
         defer {
             isCompletingOnboarding = false
         }
-
+        
+        let accessToken = try await validAccessToken()
+        
         do {
-            try await APIClient.shared.completeOnboarding(
-                displayName: normalizedName,
-                countryOfOriginCode: normalizedCountryCode,
-                accessToken: session.accessToken
-            )
-
+            try await APIClient.shared.completeOnboarding(displayName: normalizedName, countryOfOriginCode: normalizedCountryCode, accessToken: accessToken)
         } catch {
-
             let shouldCheckProfile: Bool
-
+            
             switch error {
             case APIError.httpError(409):
                 shouldCheckProfile = true
-
+                
             case is URLError:
                 shouldCheckProfile = true
-
+                
             default:
                 shouldCheckProfile = false
             }
-
+            
             if shouldCheckProfile,
-               let latest = try? await APIClient.shared.getCurrentUser(
-                   accessToken: session.accessToken
-               ),
+               let latestAccessToken = try? await validAccessToken(),
+               let latest = try? await APIClient.shared.getCurrentUser(accessToken: latestAccessToken),
                latest.onboardingCompleted,
                latest.displayName == normalizedName,
                latest.countryOfOriginCode == normalizedCountryCode {
-
+                
                 currentUser = latest
                 return
             }
-
+            
             throw error
         }
         
-        let updatedUser = try await APIClient.shared.getCurrentUser(
-            accessToken: session.accessToken
-        )
-
+        let updatedAccessToken = try await validAccessToken()
+        
+        let updatedUser = try await APIClient.shared.getCurrentUser(accessToken: updatedAccessToken)
+        
         guard updatedUser.onboardingCompleted else {
             throw APIError.invalidResponse
         }
-
+        
         currentUser = updatedUser
     }
 

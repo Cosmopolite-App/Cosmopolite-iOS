@@ -7,6 +7,10 @@ struct Country: Decodable, Identifiable, Hashable {
     var id: String { code }
 
     var flag: String {
+        if code.uppercased() == "IL" {
+            return "🌍"
+        }
+        
         let scalars = code.uppercased().unicodeScalars
 
         guard scalars.count == 2,

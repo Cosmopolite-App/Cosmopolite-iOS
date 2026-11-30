@@ -259,6 +259,48 @@ final class APIClient {
         return tokens
     }
     
+    func refreshSession(refreshToken: String) async throws -> AuthTokensResponse {
+        guard baseURL.scheme == "https" else { throw APIError.insecureResponse }
+        
+        guard !refreshToken.isEmpty else { throw APIError.invalidResponse }
+        
+        let url = baseURL.appending(path: "api/auth/refresh")
+        
+        var request = URLRequest(url: url)
+        
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        
+        let body = RefreshSessionRequest(refreshToken: refreshToken)
+        
+        request.httpBody = try JSONEncoder().encode(body)
+        
+        let (data, response) = try await session.data(for: request)
+        
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        
+        guard httpResponse.statusCode == 200 else {
+            throw APIError.httpError(httpResponse.statusCode)
+        }
+        
+        let tokens = try JSONDecoder().decode(AuthTokensResponse.self, from: data)
+        
+        guard tokens.tokenType.caseInsensitiveCompare("Bearer") == .orderedSame, !tokens.accessToken.isEmpty, !tokens.refreshToken.isEmpty, tokens.expiresIn > 0 else {
+            throw APIError.invalidResponse
+        }
+        
+        return tokens
+    }
+    
     func getCurrentUser(
         accessToken: String
     ) async throws -> CurrentUserResponse {
