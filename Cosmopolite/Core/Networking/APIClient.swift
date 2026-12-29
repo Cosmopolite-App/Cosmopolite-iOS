@@ -301,6 +301,59 @@ final class APIClient {
         return tokens
     }
     
+    
+    func logout(refreshToken: String) async throws {
+
+        guard baseURL.scheme == "https" else {
+            throw APIError.insecureResponse
+        }
+
+        guard !refreshToken.isEmpty else {
+            throw APIError.invalidResponse
+        }
+
+        let url = baseURL.appending(path: "api/auth/logout")
+
+        var request = URLRequest(url: url)
+
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+
+        request.setValue(
+            "application/json",
+            forHTTPHeaderField: "Accept"
+        )
+
+        request.setValue(
+            "application/json",
+            forHTTPHeaderField: "Content-Type"
+        )
+
+        request.setValue(
+            "no-store",
+            forHTTPHeaderField: "Cache-Control"
+        )
+
+        let body = RefreshSessionRequest(
+            refreshToken: refreshToken
+        )
+
+        request.httpBody = try JSONEncoder().encode(body)
+
+        let (_, response) = try await session.data(for: request)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+
+        guard httpResponse.statusCode == 204 else {
+            throw APIError.httpError(httpResponse.statusCode)
+        }
+    }
+
+    
+    
     func getCurrentUser(
         accessToken: String
     ) async throws -> CurrentUserResponse {

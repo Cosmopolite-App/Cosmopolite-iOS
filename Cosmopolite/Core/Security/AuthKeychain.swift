@@ -14,6 +14,12 @@ struct StoredAuthSession: Codable, Sendable {
     let accessToken: String
     let refreshToken: String
     let accessTokenExpiresAtUtc: Date
+    
+    var refreshPending: Bool? = nil
+    
+    var hasPendingRefresh: Bool {
+        refreshPending == true
+    }
 
     var shouldRefreshAccessToken: Bool {
         Date().addingTimeInterval(60) >= accessTokenExpiresAtUtc
@@ -64,7 +70,8 @@ enum AuthKeychain {
             email: normalizedEmail,
             accessToken: tokens.accessToken,
             refreshToken: tokens.refreshToken,
-            accessTokenExpiresAtUtc: expiration
+            accessTokenExpiresAtUtc: expiration,
+            refreshPending: false
         )
 
         let data = try JSONEncoder().encode(authSession)
@@ -96,6 +103,30 @@ enum AuthKeychain {
             }
 
         } else if status != errSecSuccess {
+            throw AuthKeychainError.unexpectedStatus(status)
+        }
+    }
+    
+    static func markRefreshStarted(
+        _ session: StoredAuthSession
+    ) throws {
+
+        var updatedSession = session
+
+        updatedSession.refreshPending = true
+
+        let data = try JSONEncoder().encode(updatedSession)
+
+        let attributes: [String: Any] = [
+            kSecValueData as String: data
+        ]
+
+        let status = SecItemUpdate(
+            query as CFDictionary,
+            attributes as CFDictionary
+        )
+
+        guard status == errSecSuccess else {
             throw AuthKeychainError.unexpectedStatus(status)
         }
     }
