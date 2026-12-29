@@ -8,12 +8,84 @@
 import SwiftUI
 import MapKit
 
+
 struct HomeView: View {
+
+    @EnvironmentObject private var authSession: AuthSessionManager
+
+    @State private var showLogoutConfirmation = false
+    @State private var showLogoutError = false
+
     var body: some View {
+
         CountriesMapView()
             .ignoresSafeArea()
+            .overlay(alignment: .topTrailing) {
+
+                Button {
+
+                    showLogoutConfirmation = true
+
+                } label: {
+
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(AppTheme.primary)
+                        .frame(width: 48, height: 48)
+                        .background(.regularMaterial, in: Circle())
+                }
+                .accessibilityLabel("Log out")
+                .disabled(authSession.isLoggingOut)
+                .padding(.trailing, 20)
+                .padding(.top, 12)
+            }
+            .confirmationDialog(
+                "Log out?",
+                isPresented: $showLogoutConfirmation,
+                titleVisibility: .visible
+            ) {
+
+                Button("Log out", role: .destructive) {
+
+                    Task {
+                        await performLogout()
+                    }
+                }
+
+                Button("Cancel", role: .cancel) {}
+            } message: {
+
+                Text("You will need to sign in again to access your account.")
+            }
+            .alert(
+                "Unable to log out",
+                isPresented: $showLogoutError
+            ) {
+
+                Button("OK", role: .cancel) {}
+
+            } message: {
+
+                Text("Please try again.")
+            }
+    }
+
+    @MainActor
+    private func performLogout() async {
+
+        do {
+
+            try await authSession.logout()
+
+        } catch {
+
+            if authSession.sessionState != .unauthenticated {
+                showLogoutError = true
+            }
+        }
     }
 }
+
 
 struct CountriesMapView: UIViewRepresentable {
 
@@ -172,4 +244,5 @@ final class WaterTileOverlay: MKTileOverlay {
 
 #Preview {
     HomeView()
+        .environmentObject(AuthSessionManager())
 }
