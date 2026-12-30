@@ -1,0 +1,3 @@
+API_SCHEME = https
+API_HOST = cosmopolite-api.qodeit.pl
+API_ENVIRONMENT = production

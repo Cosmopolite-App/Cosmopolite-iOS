@@ -34,7 +34,9 @@ enum AuthKeychainError: Error {
 
 enum AuthKeychain {
 
-    private static let service = "com.quubiii.Cosmopolite.authSession"
+    private static let service =
+        "com.quubiii.Cosmopolite.authSession."
+        + APIConfiguration.environment
     private static let account = "currentUserSession"
 
     private static var query: [String: Any] {

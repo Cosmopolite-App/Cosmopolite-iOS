@@ -32,7 +32,7 @@ private struct EmailConfirmationErrorResponse: Decodable {
 final class APIClient {
     static let shared = APIClient()
     
-    private let baseURL = URL(string: "https://localhost:7061")!
+    private let baseURL = APIConfiguration.baseURL
     
     private let session = URLSession.shared
     
@@ -42,24 +42,28 @@ final class APIClient {
         guard baseURL.scheme == "https" else {
             throw APIError.insecureResponse
         }
-        
-        let url = baseURL.appending(path: "openapi/v1.json")
-        
+
+        let url = baseURL.appending(path: "health/ready")
+
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        
+        request.timeoutInterval = 10
+
+        request.setValue(
+            "text/plain",
+            forHTTPHeaderField: "Accept"
+        )
+
         let (_, response) = try await session.data(for: request)
-        
+
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
         }
-        
+
         guard (200...299).contains(httpResponse.statusCode) else {
             throw APIError.httpError(httpResponse.statusCode)
         }
-        
+
         return httpResponse.statusCode
     }
     
