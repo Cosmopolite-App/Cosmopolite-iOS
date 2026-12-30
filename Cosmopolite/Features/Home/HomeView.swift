@@ -1,175 +1,151 @@
-//
-//  HomeView.swift
-//  Cosmopolite
-//
-//  Created by Jakub Gardynik on 09/11/2026.
-//
-
 import SwiftUI
-import MapKit
 
 struct HomeView: View {
-    var body: some View {
-        CountriesMapView()
-            .ignoresSafeArea()
-    }
-}
 
-struct CountriesMapView: UIViewRepresentable {
+    // MARK: - Environment
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
+    @EnvironmentObject private var authSession: AuthSessionManager
 
-    func makeUIView(context: Context) -> MKMapView {
-        let mapView = MKMapView()
+    // MARK: - Map State
 
-        mapView.delegate = context.coordinator
-        let waterOverlay = WaterTileOverlay()
-        mapView.addOverlay(waterOverlay, level: .aboveLabels)
-        mapView.mapType = .standard
+    @AppStorage("mapMode")
+    private var mapMode: MapMode = .been
+    
+    // MARK: - Temporary Map Data
 
-        // Początkowy widok na Europę
-        let region = MKCoordinateRegion(
-            center: CLLocationCoordinate2D(
-                latitude: 52,
-                longitude: 19
-            ),
-            span: MKCoordinateSpan(
-                latitudeDelta: 35,
-                longitudeDelta: 45
-            )
-        )
+    private var highlightedCountryCodes: Set<String> {
 
-        mapView.setRegion(region, animated: false)
+        switch mapMode {
 
-        // Wczytywanie pliku GeoJSON
-        guard let url = Bundle.main.url(
-            forResource: "countries",
-            withExtension: "geojson"
-        ) else {
-            print("Nie znaleziono countries.geojson")
-            return mapView
+        case .been:
+            return ["PL", "DE", "IT", "CZ"]
+
+        case .plan:
+            return ["FR", "ES"]
+
+        case .wish:
+            return ["NO", "SE", "GB"]
         }
+    }
 
-        do {
-            let data = try Data(contentsOf: url)
+    // MARK: - State
 
-            let decoder = MKGeoJSONDecoder()
-            let objects = try decoder.decode(data)
+    @State private var showLogoutConfirmation = false
+    @State private var showLogoutError = false
 
-            var overlays: [MKOverlay] = []
+    // MARK: - Body
 
-            for object in objects {
+    var body: some View {
 
-                guard let feature = object as? MKGeoJSONFeature
-                else { continue }
+        ZStack(alignment: .top) {
 
-                for geometry in feature.geometry {
+            CountriesMapView(
+                highlightedCountryCodes: highlightedCountryCodes
+            )
+            .ignoresSafeArea()
 
-                    if let polygon = geometry as? MKPolygon {
-                        overlays.append(polygon)
-                    }
+            topControls
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+        }
+        .confirmationDialog(
+            "Log out?",
+            isPresented: $showLogoutConfirmation,
+            titleVisibility: .visible
+        ) {
 
-                    if let multiPolygon = geometry as? MKMultiPolygon {
-                        overlays.append(multiPolygon)
-                    }
+            Button("Log out", role: .destructive) {
+
+                Task {
+                    await performLogout()
                 }
             }
 
-            mapView.addOverlays(overlays, level: .aboveLabels)
+            Button("Cancel", role: .cancel) {}
 
-            print("Wczytano \(overlays.count) obszarów")
+        } message: {
 
-        } catch {
-            print("Błąd GeoJSON: \(error)")
-        }
-
-        return mapView
-    }
-
-    func updateUIView(
-        _ uiView: MKMapView,
-        context: Context
-    ) {}
-
-    // Rysowanie granic krajów
-    class Coordinator: NSObject, MKMapViewDelegate {
-
-        func mapView(
-            _ mapView: MKMapView,
-            rendererFor overlay: MKOverlay
-        ) -> MKOverlayRenderer {
-            
-            if let water = overlay as? WaterTileOverlay {
-                return MKTileOverlayRenderer(tileOverlay: water)
-            }
-
-            let renderer: MKOverlayPathRenderer
-
-            if let polygon = overlay as? MKPolygon {
-                renderer = MKPolygonRenderer(polygon: polygon)
-
-            } else if let multiPolygon = overlay as? MKMultiPolygon {
-                renderer = MKMultiPolygonRenderer(
-                    multiPolygon: multiPolygon
-                )
-
-            } else {
-                return MKOverlayRenderer(overlay: overlay)
-            }
-
-            // Kolor wypełnienia
-            renderer.fillColor = UIColor(Color("LandColor"))
-
-            // Kolor granic
-            renderer.strokeColor = UIColor(Color("WaterColor"))
-
-            // Grubość granic
-            renderer.lineWidth = 2
-
-            return renderer
-        }
-    }
-}
-
-
-final class WaterTileOverlay: MKTileOverlay {
-
-    private static let tileData: Data = {
-        let size = CGSize(width: 256, height: 256)
-
-        let renderer = UIGraphicsImageRenderer(size: size)
-
-        let image = renderer.image { context in
-            let color = UIColor(named: "WaterColor")
-                ?? .systemBlue
-
-            color.setFill()
-            context.fill(
-                CGRect(origin: .zero, size: size)
+            Text(
+                "You will need to sign in again to access your account."
             )
         }
+        .alert(
+            "Unable to log out",
+            isPresented: $showLogoutError
+        ) {
 
-        return image.pngData()!
-    }()
+            Button("OK", role: .cancel) {}
 
-    init() {
-        super.init(urlTemplate: nil)
+        } message: {
 
-        tileSize = CGSize(width: 256, height: 256)
-        canReplaceMapContent = true
+            Text("Please try again.")
+        }
     }
 
-    override func loadTile(
-        at path: MKTileOverlayPath,
-        result: @escaping @Sendable (Data?, Error?) -> Void
-    ) {
-        result(Self.tileData, nil)
+    // MARK: - Top Controls
+
+    private var topControls: some View {
+
+        HStack(spacing: 12) {
+
+            MapModePicker(selection: $mapMode)
+                .frame(maxWidth: 320)
+
+            Spacer(minLength: 0)
+
+            logoutButton
+        }
+    }
+
+    // MARK: - Logout Button
+
+    private var logoutButton: some View {
+
+        Button {
+
+            showLogoutConfirmation = true
+
+        } label: {
+
+            Image(
+                systemName: "rectangle.portrait.and.arrow.right"
+            )
+            .font(.system(
+                size: 18,
+                weight: .semibold
+            ))
+            .foregroundStyle(AppTheme.primary)
+            .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .accessibilityLabel("Log out")
+        .disabled(authSession.isLoggingOut)
+    }
+
+    // MARK: - Logout Action
+
+    @MainActor
+    private func performLogout() async {
+
+        do {
+
+            try await authSession.logout()
+
+        } catch {
+
+            if authSession.sessionState != .unauthenticated {
+
+                showLogoutError = true
+            }
+        }
     }
 }
 
+// MARK: - Preview
 
 #Preview {
+
     HomeView()
+        .environmentObject(AuthSessionManager())
 }

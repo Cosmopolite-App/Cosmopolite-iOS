@@ -32,7 +32,7 @@ private struct EmailConfirmationErrorResponse: Decodable {
 final class APIClient {
     static let shared = APIClient()
     
-    private let baseURL = URL(string: "https://localhost:7061")!
+    private let baseURL = APIConfiguration.baseURL
     
     private let session = URLSession.shared
     
@@ -42,24 +42,28 @@ final class APIClient {
         guard baseURL.scheme == "https" else {
             throw APIError.insecureResponse
         }
-        
-        let url = baseURL.appending(path: "openapi/v1.json")
-        
+
+        let url = baseURL.appending(path: "health/ready")
+
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        
+        request.timeoutInterval = 10
+
+        request.setValue(
+            "text/plain",
+            forHTTPHeaderField: "Accept"
+        )
+
         let (_, response) = try await session.data(for: request)
-        
+
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.invalidResponse
         }
-        
+
         guard (200...299).contains(httpResponse.statusCode) else {
             throw APIError.httpError(httpResponse.statusCode)
         }
-        
+
         return httpResponse.statusCode
     }
     
@@ -300,6 +304,59 @@ final class APIClient {
         
         return tokens
     }
+    
+    
+    func logout(refreshToken: String) async throws {
+
+        guard baseURL.scheme == "https" else {
+            throw APIError.insecureResponse
+        }
+
+        guard !refreshToken.isEmpty else {
+            throw APIError.invalidResponse
+        }
+
+        let url = baseURL.appending(path: "api/auth/logout")
+
+        var request = URLRequest(url: url)
+
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+
+        request.setValue(
+            "application/json",
+            forHTTPHeaderField: "Accept"
+        )
+
+        request.setValue(
+            "application/json",
+            forHTTPHeaderField: "Content-Type"
+        )
+
+        request.setValue(
+            "no-store",
+            forHTTPHeaderField: "Cache-Control"
+        )
+
+        let body = RefreshSessionRequest(
+            refreshToken: refreshToken
+        )
+
+        request.httpBody = try JSONEncoder().encode(body)
+
+        let (_, response) = try await session.data(for: request)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+
+        guard httpResponse.statusCode == 204 else {
+            throw APIError.httpError(httpResponse.statusCode)
+        }
+    }
+
+    
     
     func getCurrentUser(
         accessToken: String

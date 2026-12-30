@@ -41,6 +41,7 @@ struct CosmopoliteApp: App {
     
     @State private var navigationPath: [AuthRoute] = []
     @State private var didCheckVerificationSession = false
+    @State private var didRestoreAuthSession = false
     @State private var showRestorationError = false
     
     @StateObject private var toastCenter = ToastCenter()
@@ -51,29 +52,59 @@ struct CosmopoliteApp: App {
             ZStack(alignment: .top) {
                 
                 Group {
-                    if let user = authSession.currentUser {
+                    switch authSession.sessionState {
 
-                        NavigationStack {
-                            if user.onboardingCompleted {
-                                HomeView()
-                            } else {
-                                NameCountryView()
+                    case .restoring:
 
+                        ProgressView()
+                            .tint(AppTheme.primary)
+                            .frame(
+                                maxWidth: .infinity,
+                                maxHeight: .infinity
+                            )
+
+                    case .authenticated:
+
+                        if let user = authSession.currentUser {
+
+                            NavigationStack {
+
+                                if user.onboardingCompleted {
+
+                                    HomeView()
+
+                                } else {
+
+                                    NameCountryView()
+                                }
                             }
+
+                        } else {
+
+                            ProgressView()
+                                .tint(AppTheme.primary)
                         }
 
-                    } else {
+                    case .unauthenticated, .requiresNewLogin:
 
                         NavigationStack(path: $navigationPath) {
+
                             LoginView()
                                 .navigationDestination(for: AuthRoute.self) { route in
+
                                     switch route {
+
                                     case .emailVerification(let email):
+
                                         EMailVerificationView(email: email)
                                     }
                                 }
                         }
                         .id(authNavigationID)
+
+                    case .connectionUnavailable, .restorationFailed:
+
+                        sessionRestorationErrorView
                     }
                 }
                 .zIndex(0)
@@ -110,7 +141,13 @@ struct CosmopoliteApp: App {
                 authNavigationID = UUID()
             }
             .task {
-                restoreVerificationSession()
+                guard !didRestoreAuthSession else {
+                    return
+                }
+                
+                didRestoreAuthSession = true
+                
+                await restoreStartupSession()
             }
             .alert(
                 "Verification unavailable",
@@ -122,7 +159,54 @@ struct CosmopoliteApp: App {
             }
         }
     }
+    
+    private var sessionRestorationErrorView: some View {
 
+        VStack(spacing: 20) {
+
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 44))
+                .foregroundStyle(AppTheme.primary)
+
+            if authSession.sessionState == .connectionUnavailable {
+
+                Text(
+                    "Unable to connect to the server. Check your internet connection."
+                )
+                .multilineTextAlignment(.center)
+
+            } else {
+
+                Text(
+                    "Unable to process your request right now. Please try again later."
+                )
+                .multilineTextAlignment(.center)
+            }
+
+            AppPrimaryButton("Try again") {
+
+                Task {
+                    await restoreStartupSession()
+                }
+            }
+        }
+        .padding(24)
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: .infinity
+        )
+    }
+    
+    @MainActor
+    private func restoreStartupSession() async {
+
+        await authSession.restoreSession()
+
+        if authSession.sessionState == .unauthenticated {
+
+            restoreVerificationSession()
+        }
+    }
     
     @MainActor
     private func restoreVerificationSession() {

@@ -1,0 +1,3 @@
+API_SCHEME = https
+API_HOST = localhost:7061
+API_ENVIRONMENT = local
